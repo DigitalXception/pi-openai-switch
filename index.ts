@@ -3,10 +3,14 @@ import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works
 import { openAiCommand } from "./slots.mjs";
 
 export default function (pi: ExtensionAPI) {
-	pi.registerCommand("openai", {
-		description: "Show or switch the profile's active ChatGPT login (/openai 1 or 2)",
-		getArgumentCompletions: (prefix) => ["1", "2", "park", "import"]
-			.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
+	pi.registerCommand("account", {
+		description: "Show account status; switch with 1 or 2. Setup: park, then /login openai; import moves existing aliases.",
+		getArgumentCompletions: (prefix) => [
+			{ value: "1", label: "1 — Switch to account 1", description: "Activate saved account 1." },
+			{ value: "2", label: "2 — Switch to account 2", description: "Activate saved account 2." },
+			{ value: "park", label: "park — Save the current login as account 1 for setup", description: "First setup step; then sign in to account 2 with /login openai." },
+			{ value: "import", label: "import — Move two existing OpenAI OAuth aliases into slots", description: "Moves both credentials; syntax: import <slot-1-key> <slot-2-key>." },
+		].filter((item) => item.value.startsWith(prefix)),
 		handler: async (args, ctx) => {
 			const agentDir = getAgentDir();
 			let result;

@@ -4,7 +4,7 @@ import lockfile from "proper-lockfile";
 
 const LIVE = "openai";
 const PARKED = ["openai@1", "openai@2"];
-const usage = "/openai [1|2|park|import <slot-1-key> <slot-2-key>]";
+const usage = "/account [1|2|park|import <slot-1-key> <slot-2-key>]";
 
 function oauth(value) {
 	return value?.type === "oauth" && typeof value.access === "string" && !!value.access &&
@@ -31,7 +31,7 @@ function transition(auth, action, keys) {
 	if (!action) {
 		const message = active
 			? live ? `OpenAI account ${active} is active.` : `OpenAI account ${active} is signed out. Run /login openai.`
-			: live ? "Native OpenAI login is not enrolled. Use /openai park to save it as account 1."
+			: live ? "Native OpenAI login is not enrolled. Use /account park to save it as account 1."
 				: "No native OpenAI login. Run /login openai to get started.";
 		return { changed: false, message };
 	}
@@ -41,7 +41,7 @@ function transition(auth, action, keys) {
 		delete auth[LIVE];
 		return { changed: true, message: "Saved account 1. Run /login openai and sign into account 2." };
 	}
-	if (!active || !live) throw new Error("Two logins are required. Use /openai for setup or sign-in status.");
+	if (!active || !live) throw new Error("Two logins are required. Use /account for setup or sign-in status.");
 	const slot = Number(action);
 	if (slot === active) return { changed: false, selectModel: true, message: `OpenAI account ${active} is already active.` };
 
