@@ -1,0 +1,12 @@
+{
+  "name": "pi-openai-switch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Switch two saved ChatGPT logins through Pi's native OpenAI credential.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test" },
+  "pi": { "extensions": ["./index.ts"] },
+  "dependencies": { "proper-lockfile": "4.1.2" },
+  "peerDependencies": { "@earendil-works/pi-coding-agent": "*" }
+}
