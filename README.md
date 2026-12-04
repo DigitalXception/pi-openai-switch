@@ -18,7 +18,7 @@ For a new setup:
 
 If both logins already exist as named native OpenAI aliases in the active profile's `auth.json`, use `/openai import openai@work openai@personal` (substitute your actual keys). This **moves** both credentials and activates account 1. It refuses to overwrite a pre-existing native `openai` credential. Stop using the old alias manager after importing.
 
-Select `openai/<model>` rather than an account alias in `/model`, `/subagent-models`, and `/om:model`. Each role can still choose a different model.
+If the main session has no model selected, the switch selects its configured native OpenAI model. If it still has an old `openai@…` model selected, the switch tries the same model under native `openai`. Select `openai/<model>` rather than an account alias in `/subagent-models` and `/om:model`. Each role can still choose a different model.
 
 | Command | Action |
 | --- | --- |

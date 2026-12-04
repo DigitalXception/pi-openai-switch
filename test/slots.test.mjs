@@ -29,7 +29,9 @@ async function fixture(t, initial) {
 
 test("import moves two aliases and preserves other providers", async (t) => {
 	const f = await fixture(t, { "openai@work": one, "openai@personal": two, anthropic: other });
-	assert.equal((await f.command("import openai@work openai@personal")).changed, true);
+	const result = await f.command("import openai@work openai@personal");
+	assert.equal(result.changed, true);
+	assert.equal(result.selectModel, true);
 	assert.match((await f.command("")).message, /account 1 is active/);
 	assert.deepEqual(await f.read(), { openai: one, "openai@2": two, anthropic: other });
 	assert.deepEqual(await readdir(f.dir), ["auth.json"]);
@@ -43,7 +45,9 @@ test("both accounts can be enrolled using native logins without aliases", async 
 	await f.write({ ...(await f.read()), openai: two }); // Native /login of account 2.
 	await f.command("1");
 	assert.deepEqual(await f.read(), { openai: one, "openai@2": two });
-	assert.equal((await f.command("1")).changed, false);
+	const alreadyActive = await f.command("1");
+	assert.equal(alreadyActive.changed, false);
+	assert.equal(alreadyActive.selectModel, true);
 });
 
 test("switching parks the latest OAuth refresh token, not a stale copy", async (t) => {

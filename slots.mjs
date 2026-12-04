@@ -22,7 +22,7 @@ function transition(auth, action, keys) {
 		auth[LIVE] = auth[keys[0]];
 		auth[PARKED[1]] = auth[keys[1]];
 		for (const key of keys) delete auth[key];
-		return { changed: true, message: "Imported both logins. OpenAI account 1 is active." };
+		return { changed: true, selectModel: true, message: "Imported both logins. OpenAI account 1 is active." };
 	}
 	if (parked.length > 1 || parked.some((key) => !oauth(auth[key])) || (live && !oauth(auth[LIVE]))) {
 		throw new Error("Unexpected OpenAI credential state; auth.json was left unchanged. Only native OAuth logins are supported.");
@@ -43,14 +43,14 @@ function transition(auth, action, keys) {
 	}
 	if (!active || !live) throw new Error("Two logins are required. Use /openai for setup or sign-in status.");
 	const slot = Number(action);
-	if (slot === active) return { changed: false, message: `OpenAI account ${active} is already active.` };
+	if (slot === active) return { changed: false, selectModel: true, message: `OpenAI account ${active} is already active.` };
 
 	// Pi may have refreshed the live login since the previous switch. Move the
 	// whole current record so the outgoing slot always retains the latest grant.
 	auth[PARKED[active - 1]] = auth[LIVE];
 	auth[LIVE] = auth[PARKED[slot - 1]];
 	delete auth[PARKED[slot - 1]];
-	return { changed: true, message: `OpenAI account ${slot} is active for this Pi profile.` };
+	return { changed: true, selectModel: true, message: `OpenAI account ${slot} is active for this Pi profile.` };
 }
 
 async function writeAuth(path, auth, assertLocked) {
