@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { openAiCommand } from "../slots.mjs";
+import { addOpenAiAccount, openAiCommand, saveAddedOpenAiAccount } from "../slots.mjs";
 
 const credential = (label) => ({
 	type: "oauth", access: `mock-access-${label}`, refresh: `mock-refresh-${label}`,
@@ -48,6 +48,54 @@ test("both accounts can be enrolled using native logins without aliases", async 
 	const alreadyActive = await f.command("1");
 	assert.equal(alreadyActive.changed, false);
 	assert.equal(alreadyActive.selectModel, true);
+});
+
+test("adding accounts preserves a consecutive layout and switches three or more slots", async (t) => {
+	const three = credential("three");
+	const four = credential("four");
+	const f = await fixture(t, { openai: one, "openai@2": two, anthropic: other });
+	assert.match((await saveAddedOpenAiAccount(f.path, three)).message, /account 3/);
+	assert.deepEqual(await f.read(), { openai: three, "openai@1": one, "openai@2": two, anthropic: other });
+	await f.command("1");
+	assert.deepEqual(await f.read(), { openai: one, "openai@2": two, "openai@3": three, anthropic: other });
+	await saveAddedOpenAiAccount(f.path, four);
+	assert.deepEqual(await f.read(), { openai: four, "openai@1": one, "openai@2": two, "openai@3": three, anthropic: other });
+});
+
+test("cancelled or failed login leaves auth.json unchanged", async (t) => {
+	const f = await fixture(t, { openai: one, "openai@2": two, anthropic: other });
+	const before = await f.raw();
+	await assert.rejects(addOpenAiAccount(f.path, async () => { throw new Error("cancelled"); }), /cancelled/);
+	assert.equal(await f.raw(), before);
+});
+
+test("add enrolls an existing native login and invalid credentials do not mutate", async (t) => {
+	const f = await fixture(t, { openai: one, anthropic: other });
+	await saveAddedOpenAiAccount(f.path, two);
+	assert.deepEqual(await f.read(), { openai: two, "openai@1": one, anthropic: other });
+	const before = await f.raw();
+	await assert.rejects(saveAddedOpenAiAccount(f.path, { type: "oauth", access: "secret" }));
+	assert.equal(await f.raw(), before);
+});
+
+test("numeric commands reject extra arguments and noncanonical slot keys", async (t) => {
+	const f = await fixture(t, { openai: one, "openai@2": two });
+	const before = await f.raw();
+	await assert.rejects(f.command("2 junk"), /Usage/);
+	assert.equal(await f.raw(), before);
+	await f.write({ openai: one, "openai@01": two });
+	const malformed = await f.raw();
+	await assert.rejects(f.command(""), /Malformed OpenAI account slot key/);
+	await assert.rejects(saveAddedOpenAiAccount(f.path, credential("new")), /Malformed OpenAI account slot key/);
+	assert.equal(await f.raw(), malformed);
+});
+
+test("malformed or gapped managed slots are refused without mutation", async (t) => {
+	const f = await fixture(t, { openai: one, "openai@1": two, "openai@3": other, "openai@5": one });
+	const before = await f.raw();
+	await assert.rejects(f.command(""), /Malformed/);
+	await assert.rejects(saveAddedOpenAiAccount(f.path, credential("new")), /Malformed/);
+	assert.equal(await f.raw(), before);
 });
 
 test("switching parks the latest OAuth refresh token, not a stale copy", async (t) => {

@@ -1,11 +1,13 @@
 import { join } from "node:path";
 import { getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { openAiCommand } from "./slots.mjs";
+import { addOpenAiAccount, openAiCommand } from "./slots.mjs";
+import { nativeOpenAiLogin } from "./account-add.mjs";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("account", {
-		description: "Show account status; switch with 1 or 2. Setup: park, then /login openai; import moves existing aliases.",
+		description: "Show and switch OpenAI accounts; add another with native OAuth.",
 		getArgumentCompletions: (prefix) => [
+			{ value: "add", label: "add — Add an OpenAI account", description: "Sign in using Pi's native OpenAI OAuth flow." },
 			{ value: "1", label: "1 — Switch to account 1", description: "Activate saved account 1." },
 			{ value: "2", label: "2 — Switch to account 2", description: "Activate saved account 2." },
 			{ value: "park", label: "park — Save the current login as account 1 for setup", description: "First setup step; then sign in to account 2 with /login openai." },
@@ -15,7 +17,15 @@ export default function (pi: ExtensionAPI) {
 			const agentDir = getAgentDir();
 			let result;
 			try {
-				result = await openAiCommand(join(agentDir, "auth.json"), args);
+				if (args.trim() === "add") {
+					if (ctx.mode !== "tui") throw new Error("/account add requires Pi's interactive TUI; no account was changed.");
+					const settings = SettingsManager.create(ctx.cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
+					const deviceId = settings.getOrCreateDeviceId();
+					await settings.flush();
+					result = await addOpenAiAccount(join(agentDir, "auth.json"), () => nativeOpenAiLogin(ctx, () => deviceId));
+				} else {
+					result = await openAiCommand(join(agentDir, "auth.json"), args);
+				}
 			} catch (error) {
 				ctx.ui.notify(error instanceof Error ? error.message : "Could not switch OpenAI accounts.", "error");
 				return;
