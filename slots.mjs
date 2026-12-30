@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import lockfile from "proper-lockfile";
 
 const LIVE = "openai";
-const usage = "/account [add|<slot>|park|import <slot-1-key> <slot-2-key>]";
+const usage = "/account [add|<slot>|remove <slot>|park|import <slot-1-key> <slot-2-key>]";
 
 function oauth(value) {
 	return value?.type === "oauth" && typeof value.access === "string" && !!value.access &&
@@ -44,10 +45,10 @@ function transition(auth, action, keys) {
 		return { changed: true, selectModel: true, message: "Imported both logins. OpenAI account 1 is active." };
 	}
 	if (!action) {
-		const listed = slots.length ? ` Saved slots: ${Array.from({ length: slots.length + 1 }, (_, i) => i + 1).join(", ")}; run /account <number> to activate one.` : "";
+		const listed = slots.length ? ` Saved slots: ${(live ? [...slots, active].sort((a, b) => a - b) : slots).join(", ")}; use /account <number> to switch or /account remove <slot> to remove a login.` : "";
 		const message = active
-			? live ? `OpenAI account ${active} is active.${listed}` : `OpenAI account ${active} is signed out. Run /login openai.${listed}`
-			: live ? "Native OpenAI login is not enrolled. Use /account park to save it as account 1."
+			? live ? `OpenAI account ${active} is active.${listed}` : `OpenAI account ${active} is signed out. Run /login openai to switch between accounts.${listed}`
+			: live ? "Native OpenAI login is not enrolled. Use /account park to set up switching or /account remove 1 to remove it."
 				: "No native OpenAI login. Run /login openai to get started.";
 		return { changed: false, message };
 	}
@@ -80,6 +81,14 @@ async function writeAuth(path, auth, assertLocked) {
 	} finally { await rm(temp, { force: true }).catch(() => {}); }
 }
 
+async function readAuth(path) {
+	const raw = await readFile(path, "utf8");
+	let auth;
+	try { auth = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch { /* never print credential text */ }
+	if (!auth || typeof auth !== "object" || Array.isArray(auth)) throw new Error("Invalid auth.json; nothing was changed.");
+	return auth;
+}
+
 async function updateAuth(authPath, update) {
 	const path = await realpath(authPath).catch((error) => {
 		if (error.code === "ENOENT") throw new Error("No auth.json. Run /login openai first.");
@@ -91,16 +100,64 @@ async function updateAuth(authPath, update) {
 		onCompromised: () => { compromised = true; },
 	});
 	try {
-		const raw = await readFile(path, "utf8");
-		let auth;
-		try { auth = JSON.parse(raw.replace(/^\uFEFF/, "")); } catch { /* never print credential text */ }
-		if (!auth || typeof auth !== "object" || Array.isArray(auth)) throw new Error("Invalid auth.json; nothing was changed.");
+		const auth = await readAuth(path);
 		const result = update(auth);
 		if (result.changed) await writeAuth(path, auth, () => {
 			if (compromised) throw new Error("Lost the auth.json lock; nothing was changed.");
 		});
 		return result;
 	} finally { await release().catch(() => {}); }
+}
+
+function managedAccounts(auth) {
+	const { slots, total, active } = layout(auth);
+	const live = Object.hasOwn(auth, LIVE);
+	const activeSlot = active ?? (live ? 1 : undefined);
+	const credentials = Array.from({ length: total || Number(live) }, (_, i) =>
+		i + 1 === activeSlot ? auth[LIVE] : auth[`openai@${i + 1}`]);
+	return { slots, activeSlot, credentials };
+}
+
+export async function removableOpenAiSlots(authPath) {
+	const { activeSlot, credentials } = managedAccounts(await readAuth(authPath));
+	return credentials.flatMap((credential, i) => credential ? [{ slot: i + 1, active: i + 1 === activeSlot }] : []);
+}
+
+async function removeOpenAiAccount(authPath, slot, confirm) {
+	if (!confirm) throw new Error("/account remove requires interactive confirmation; no account was changed.");
+	// Do not hold the auth lock across a UI prompt. Recheck the managed logins before writing.
+	const { credentials: expected, activeSlot } = await updateAuth(authPath, (auth) => ({ changed: false, ...managedAccounts(auth) }));
+	if (!expected[slot - 1]) throw new Error("That OpenAI account slot has no saved login.");
+	const remaining = expected.filter((_, i) => i !== slot - 1);
+	const last = !remaining.some(Boolean);
+	const removingActive = slot === activeSlot;
+	const message = last ? "This is the last saved OpenAI login. You can sign in again with /login openai."
+		: removingActive ? "The lowest remaining slot will become active as account 1."
+			: "The current login (if any) will not change. Higher slots will be renumbered.";
+	if (!(await confirm(`Remove OpenAI account ${slot}?`, message))) {
+		return { changed: false, message: "OpenAI account removal cancelled." };
+	}
+
+	return updateAuth(authPath, (auth) => {
+		const current = managedAccounts(auth);
+		if (current.activeSlot !== activeSlot || !isDeepStrictEqual(current.credentials, expected)) {
+			throw new Error("OpenAI accounts changed while awaiting confirmation. Run /account and try again.");
+		}
+
+		// Compact by original slot order. Retain a signed-out gap unless no saved logins remain.
+		const nextActive = removingActive ? 1 : activeSlot - Number(slot < activeSlot);
+		for (const parked of current.slots) delete auth[`openai@${parked}`];
+		if (removingActive) {
+			if (last) delete auth[LIVE];
+			else auth[LIVE] = remaining[0];
+		}
+		for (const [i, credential] of remaining.entries()) {
+			if (i + 1 !== nextActive && credential) auth[`openai@${i + 1}`] = credential;
+		}
+		const status = last ? " No saved OpenAI login remains. Use /login openai to sign in again."
+			: Object.hasOwn(auth, LIVE) ? ` OpenAI account ${nextActive} is active.` : " Native OpenAI remains signed out.";
+		return { changed: true, selectModel: removingActive && !last, message: `Removed OpenAI account ${slot}.${status}` };
+	});
 }
 
 export async function addOpenAiAccount(authPath, login) {
@@ -130,8 +187,16 @@ export async function saveAddedOpenAiAccount(authPath, credential) {
 	});
 }
 
-export async function openAiCommand(authPath, args) {
+/** @param {(title: string, message: string) => boolean | Promise<boolean>} [confirm] */
+export async function openAiCommand(authPath, args, confirm) {
 	const [action = "", ...keys] = args.trim().split(/\s+/);
+	if (action === "remove") {
+		const slot = Number(keys[0]);
+		if (keys.length !== 1 || !/^[1-9]\d*$/.test(keys[0]) || !Number.isSafeInteger(slot)) {
+			throw new Error("Usage: /account remove <slot>");
+		}
+		return removeOpenAiAccount(authPath, slot, confirm);
+	}
 	const numericAction = /^(?:0|[1-9]\d*)$/.test(action);
 	if (numericAction && keys.length) throw new Error(`Usage: ${usage}`);
 	const validImport = action === "import" && keys.length === 2 && keys[0] !== keys[1] &&
